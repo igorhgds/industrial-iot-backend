@@ -7,6 +7,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Slf4j
 @Component
@@ -45,9 +47,21 @@ public class RabbitMqWorkOrderEventPublisherAdapter implements WorkOrderEventPub
                 workOrder.getCreatedAt()
         );
 
-        log.info("Publishing WorkOrderCreatedEvent [workOrderId={}, priority={}, routingKey={}] to exchange {}",
-                workOrder.getWorkOrderId(), workOrder.getPriority(), workOrderCreatedRoutingKey, eventsExchange);
+        Runnable sendAction = () -> {
+            log.info("Publishing WorkOrderCreatedEvent [workOrderId={}, priority={}, routingKey={}] to exchange {}",
+                    workOrder.getWorkOrderId(), workOrder.getPriority(), workOrderCreatedRoutingKey, eventsExchange);
+            rabbitTemplate.convertAndSend(eventsExchange, workOrderCreatedRoutingKey, payload);
+        };
 
-        rabbitTemplate.convertAndSend(eventsExchange, workOrderCreatedRoutingKey, payload);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendAction.run();
+                }
+            });
+        } else {
+            sendAction.run();
+        }
     }
 }

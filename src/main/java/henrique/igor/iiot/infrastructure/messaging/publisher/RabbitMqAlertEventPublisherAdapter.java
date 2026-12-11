@@ -9,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Collections;
 import java.util.List;
@@ -64,9 +66,21 @@ public class RabbitMqAlertEventPublisherAdapter implements AlertEventPublisher {
 
         String routingKey = alertRoutingKeyPrefix + severity.name().toLowerCase(Locale.ROOT);
 
-        log.info("Publishing AlertTriggeredEvent [alertId={}, severity={}, routingKey={}] to exchange {}",
-                alert.getAlertId(), severity, routingKey, eventsExchange);
+        Runnable sendAction = () -> {
+            log.info("Publishing AlertTriggeredEvent [alertId={}, severity={}, routingKey={}] to exchange {}",
+                    alert.getAlertId(), severity, routingKey, eventsExchange);
+            rabbitTemplate.convertAndSend(eventsExchange, routingKey, payload);
+        };
 
-        rabbitTemplate.convertAndSend(eventsExchange, routingKey, payload);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendAction.run();
+                }
+            });
+        } else {
+            sendAction.run();
+        }
     }
 }

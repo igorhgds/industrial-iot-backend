@@ -24,8 +24,8 @@ groups:
                 rawSql: |-
                     SELECT
                       t.timestamp AS "time",
-                      e.equip_code AS metric,
-                      t.value AS value
+                      e.equip_code AS equipment,
+                      t.value AS temperature
                     FROM telemetry_data t
                     JOIN sensors s ON t.sensor_id = s.sensor_id
                     JOIN equipments e ON s.equipment_id = e.equipment_id
@@ -66,6 +66,8 @@ groups:
                 maxDataPoints: 43200
                 reducer: max
                 refId: B
+                settings:
+                    mode: dropNN
                 type: reduce
             - refId: C
               queryType: expression
@@ -101,8 +103,8 @@ groups:
           annotations:
             __dashboardUid__: iiot-motor-telemetry
             __panelId__: "1"
-            description: 'Temperatura acima de 85°C detectada no motor {{ $labels.metric }}. Pico registrado: {{ $values.B }}°C. Verificar refrigeração e carga mecânica.'
-            summary: Superaquecimento no motor {{ $labels.metric }}
+            description: 'Temperatura acima de 85°C detectada no motor {{ $labels.equipment }}. Pico registrado: {{ $values.B }}°C. Verificar refrigeração e carga mecânica.'
+            summary: Superaquecimento no motor {{ $labels.equipment }}
           labels:
             severity: critical
           isPaused: false
