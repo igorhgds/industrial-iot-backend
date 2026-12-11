@@ -21,6 +21,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -99,5 +101,38 @@ class RabbitMqAlertEventPublisherAdapterTest {
     void shouldNotPublishWhenAlertIsNull() {
         publisherAdapter.publishAlertTriggered(null);
         verifyNoInteractions(rabbitTemplate);
+    }
+
+    @Test
+    @DisplayName("Should defer publishing until after transaction commit when transaction is active")
+    void shouldDeferPublishingUntilAfterCommit() {
+        Equipment equipment = new Equipment(UUID.randomUUID(), "MTR-USI-002", EquipType.MOTOR, EquipStatus.ACTIVE, null, null, OffsetDateTime.now());
+        Alert alert = new Alert(
+                UUID.randomUUID(),
+                equipment,
+                null,
+                Severity.CRITICAL,
+                "Critical vibration detected",
+                AlertStatus.PENDING,
+                null,
+                OffsetDateTime.now(),
+                null,
+                List.of()
+        );
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            publisherAdapter.publishAlertTriggered(alert);
+
+            verifyNoInteractions(rabbitTemplate);
+
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
+
+            verify(rabbitTemplate, times(1))
+                    .convertAndSend(eq("iiot.events.exchange"), eq("alert.critical"), any(AlertTriggeredEventDTO.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }
