@@ -1,0 +1,108 @@
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: telemetry-10s
+      folder: Industrial IIoT
+      interval: 10s
+      rules:
+        - uid: iiot-motor-overheating
+          title: Motor Overheating (> 85°C)
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 120
+                to: 0
+              datasourceUid: iiot-timescaledb
+              model:
+                dataset: industrial_iiot_db
+                editorMode: code
+                format: time_series
+                intervalMs: 1000
+                maxDataPoints: 43200
+                rawQuery: true
+                rawSql: |-
+                    SELECT
+                      t.timestamp AS "time",
+                      e.equip_code AS metric,
+                      t.value AS value
+                    FROM telemetry_data t
+                    JOIN sensors s ON t.sensor_id = s.sensor_id
+                    JOIN equipments e ON s.equipment_id = e.equipment_id
+                    WHERE $__timeFilter(t.timestamp)
+                      AND s.sensor_type = 'TEMPERATURE'
+                    ORDER BY t.timestamp ASC;
+                refId: A
+                sql:
+                    columns:
+                        - parameters: []
+                          type: function
+                    groupBy:
+                        - property:
+                            type: string
+                          type: groupBy
+                    limit: 50
+            - refId: B
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params: []
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: []
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                reducer: max
+                refId: B
+                type: reduce
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 85
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: B
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          dashboardUid: iiot-motor-telemetry
+          panelId: 1
+          noDataState: Alerting
+          execErrState: Error
+          for: 10s
+          annotations:
+            __dashboardUid__: iiot-motor-telemetry
+            __panelId__: "1"
+            description: 'Temperatura acima de 85°C detectada no motor {{ $labels.metric }}. Pico registrado: {{ $values.B }}°C. Verificar refrigeração e carga mecânica.'
+            summary: Superaquecimento no motor {{ $labels.metric }}
+          labels:
+            severity: critical
+          isPaused: false
