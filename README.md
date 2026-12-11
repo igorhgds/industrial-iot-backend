@@ -25,7 +25,7 @@ An **Industrial IoT (IIoT)** platform bridging **industrial electrical monitorin
   2. *Current State & Operational:* Fast $O(1)$ equipment health lookup (`equipment_state`), multi-sensor alert snapshots (`alerts`, `alert_sensor_snapshots`), and work orders (`work_orders`).
   3. *Historical Time-Series:* **TimescaleDB Hypertable** (`telemetry_data`) indexed by `(sensor_id, timestamp DESC)` with automated 90-day retention.
 - **Clean & Hexagonal Architecture:** Core domain business logic in pure Java decoupled from web, persistence, and messaging frameworks.
-- **Quality Assurance:** Unit and integration tests with JUnit 5, Mockito, and Testcontainers.
+- **Quality Assurance:** Unit and controller test suites using **JUnit 5**, **Mockito**, and **Spring MockMvc** (174 tests).
 - **Container-First Environment:** Local infrastructure and Grafana provisioning managed via Docker Compose.
 
 ---
@@ -59,7 +59,9 @@ flowchart TD
         FLY["✈️ Flyway Migrations (V01–V19)"]
     end
 
-    subgraph supervisory_layer ["Supervisory & Operational Layer"]
+    subgraph supervisory_layer ["Web API, Supervisory & Operational Layer"]
+        REST["🌐 REST Controllers (/api/v1/*)<br/>+ OpenAPI Specs & GlobalExceptionHandler"]
+        SWAGGER["📖 Swagger UI (/swagger-ui.html)"]
         GRAF["📊 Grafana (:3000 — Provisioned as Code)<br/>[Live Telemetry, Gauges, Watchdog & Alerting]"]
         ANG["🅰️ Angular Control Portal<br/>[Assets, Rules, Alerts, Work Orders & Actuation]"]
     end
@@ -80,9 +82,11 @@ flowchart TD
     EVAL_UC -.->|"12. Thermal Management Rule"| HVAC
     ACT_UC -->|"13. Publish Command to commandMqttTopic"| MQTT
     HVAC -->|"14. Actuation Command"| MQTT
+    REST -->|"15. Invoke Application Use Cases"| backend_core
+    SWAGGER -.->|"Interactive API Docs"| REST
+    ANG -->|"16. REST + Real-Time Stream"| REST
     TS -->|"SQL Time-Series Queries"| GRAF
     PG -->|"EquipmentState & Alert Annotations"| GRAF
-    backend_core <-->|"REST API / SSE"| ANG
 ```
 
 > 📖 **Detailed Workflow Diagrams:** For step-by-step sequence diagrams of telemetry ingestion, dynamic rule evaluation, and the alert lifecycle state machine, see [docs/telemetry-and-rules-flow.md](docs/telemetry-and-rules-flow.md).
@@ -126,7 +130,7 @@ Grafana is fully integrated into `docker-compose.yml` using **Provisioning as Co
 | :--- | :--- | :---: |
 | **Milestone 1** | **Infra & Ingestion Pipeline:** Docker Compose setup (TimescaleDB, Mosquitto, RabbitMQ) + Python Motor Simulator | COMPLETED ✅ |
 | **Milestone 2** | **Database & Data Modeling:** TimescaleDB Hypertables, 3-Tier Schema (Config/State/History), Flyway Migrations | COMPLETED ✅ |
-| **Milestone 3** | **Core Domain & Clean Architecture:** Pure Java Domain, Use Cases, REST APIs, Dynamic Rules Engine, MQTT & RabbitMQ Consumers | COMPLETED ✅ |
+| **Milestone 3** | **Core Domain, Clean Architecture & REST API:** Pure Java Domain, Use Cases, Rules Engine, MQTT & RabbitMQ Consumers, REST Controllers, OpenAPI Specs & Global Exception Handling | COMPLETED ✅ |
 | **Milestone 3.5** | **Supervisory Observability (Grafana):** Provisioning as Code, TimescaleDB Dashboards, Stale-Data Watchdog & Native Alerting | COMPLETED ✅ |
 | **Milestone 4** | **Frontend Control Portal (Angular):** SCADA Shell, Asset Management, Live SSE/WebSockets, Alerts & Work Order Kanban | IN PROGRESS ⏳ |
 | **Milestone 5** | **Actuation & Feedback Loop:** Bi-directional MQTT commands (Emergency stop, actuator control) | PLANNED 📋 |
@@ -137,13 +141,39 @@ Grafana is fully integrated into `docker-compose.yml` using **Provisioning as Co
 
 ## 🛠 Tech Stack
 
-- **Backend:** Java 21 LTS (Virtual Threads), Spring Boot 4.1.x, Spring Data JPA, Flyway DB, OpenAPI / Swagger
+- **Core Backend:** Java 21 LTS (Virtual Threads), Spring Boot 4.1.x, Spring Web MVC, Spring Data JPA, Jakarta Bean Validation, Flyway DB
+- **API Documentation:** SpringDoc OpenAPI 3 / Swagger UI (`specs/` interface-driven documentation)
 - **Messaging & Field Protocols:** Eclipse Mosquitto v2 (MQTT / WebSockets), RabbitMQ 3.13 (AMQP + DLQ)
 - **Database:** PostgreSQL 16 + **TimescaleDB** (Hypertables)
 - **Observability & SCADA Visualization:** **Grafana** (Provisioning as Code, Time Series, Alerting)
+- **Testing:** JUnit 5, Mockito, Spring MockMvc (174 unit & controller tests)
 - **Control Portal Frontend:** Angular 21, Tailwind CSS *(separate repository: `industrial-iot-frontend`)*
 - **Field Simulators:** Python 3.10+, Paho-MQTT 2.x
 - **Infrastructure:** Docker, Docker Compose, Git, Linux Mint
+
+---
+
+## 🌐 REST API Endpoints & OpenAPI (Swagger UI)
+
+Once the backend is running, interactive API documentation is available at:
+- **Swagger UI:** `http://localhost:8080/swagger-ui.html`
+- **OpenAPI JSON Spec:** `http://localhost:8080/v3/api-docs`
+
+All OpenAPI annotations are decoupled from the controller classes via dedicated `*ControllerSpec` interfaces in `infrastructure/web/specs/`, and domain exceptions are translated into standardized `ApiErrorResponse` payloads (`400`, `404`, `409`, `422`) by `GlobalExceptionHandler`.
+
+| Resource Tag | Base Path | Key Operations |
+| :--- | :--- | :--- |
+| **Users** | `/api/v1/users` | `POST` create user, `GET` list all, `GET /{id}` get by ID, `PUT /{id}` update profile/role/sector |
+| **Sectors** | `/api/v1/sectors` | `POST` create sector, `GET` list all, `PUT /{id}` update sector |
+| **Gateways** | `/api/v1/gateways` | `POST` register gateway (auto-code), `GET /sector/{sectorId}` list by sector, `PUT /{id}` update gateway |
+| **Equipments** | `/api/v1/equipments` | `POST` register equipment (auto-code), `GET /{id}` get details, `PUT /{id}` update status/sector/gateway |
+| **Equipment States** | `/api/v1/equipment-states` | `GET` list all $O(1)$ health states, `GET /{equipmentId}` get current health state & latest payload |
+| **Sensors** | `/api/v1/sensors` | `POST` register sensor (auto-code), `GET /equipment/{equipmentId}` list by equipment, `PUT /{id}` update sensor |
+| **Actuators** | `/api/v1/actuators` | `POST` register actuator (auto-code), `PUT /{id}` update status/topics/equipment |
+| **Rule Groups** | `/api/v1/rule-groups` | `POST` create group, `GET /equipment/{equipmentId}`, `PUT /{id}`, `PATCH /{id}/activate`, `POST /{id}/conditions` |
+| **Automation Rules** | `/api/v1/automation-rules` | `POST` create closed-loop rule, `PATCH /{id}/toggle`, `POST /{id}/execute` dispatch MQTT command |
+| **Alerts** | `/api/v1/alerts` | `GET` list alerts (filter by equipment/status), `POST` trigger alert, `PATCH /{id}/acknowledge`, `PATCH /{id}/dismiss` |
+| **Work Orders** | `/api/v1/work-orders` | `POST` create O.S., `PATCH /{id}/assign`, `PATCH /{id}/status`, `PATCH /{id}/close`, `GET /{id}/sheet` printable sheet |
 
 ---
 
@@ -213,7 +243,7 @@ Service endpoints:
 # Run the application (Swagger UI available at http://localhost:8080/swagger-ui.html)
 ./mvnw spring-boot:run
 
-# Run the unit test suite
+# Run the full test suite (174 unit & controller tests)
 ./mvnw test
 ```
 
@@ -260,13 +290,16 @@ industrial-iot-backend/
 ├── src/                             # Spring Boot application source code
 │   ├── main/
 │   │   ├── java/henrique/igor/iiot/
-│   │   │   ├── application/usecases/ # Clean Architecture Use Cases & DTOs
-│   │   │   ├── domain/               # Pure Java Entities, Enums, Exceptions, Ports
-│   │   │   └── infrastructure/       # MQTT/AMQP Messaging, JPA Persistence, Web Controllers
+│   │   │   ├── application/usecases/ # Clean Architecture Use Cases & Input/Output DTOs
+│   │   │   ├── domain/               # Pure Java Entities, Enums, Exceptions, Services, Ports & Repo Interfaces
+│   │   │   └── infrastructure/
+│   │   │       ├── messaging/        # MQTT/AMQP Consumers, Publishers & Config
+│   │   │       ├── persistence/      # JPA Entities, Mappers, Spring Data Repositories & Adapters
+│   │   │       └── web/              # REST Controllers, Request/Response DTOs, OpenAPI Specs & GlobalExceptionHandler
 │   │   └── resources/
 │   │       ├── application.yaml      # Spring Boot configuration
 │   │       └── db/migration/         # Flyway SQL migrations (V01–V19)
-│   └── test/                         # JUnit 5 & Mockito unit/controller test suites
+│   └── test/                         # JUnit 5, Mockito & MockMvc test suites (174 tests)
 └── pom.xml                          # Maven dependencies & build setup
 ```
 
